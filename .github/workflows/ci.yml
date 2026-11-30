@@ -30,6 +30,7 @@ jobs:
       POSTGRES_DB: llm_gateway
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
+      SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/llm_gateway
 
     steps:
       - name: Checkout repository
