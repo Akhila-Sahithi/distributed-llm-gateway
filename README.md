@@ -114,6 +114,12 @@ docker compose up -d
 4. Run the application:
 
 ```bash
+# Load environment variables
+set -a
+source .env
+set +a
+
+# Start Spring Boot
 ./gradlew bootRun
 ```
 
