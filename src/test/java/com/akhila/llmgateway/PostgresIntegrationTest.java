@@ -12,9 +12,11 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
 
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -22,9 +24,12 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers
 @SpringBootTest
+@AutoConfigureMockMvc
 class PostgresIntegrationTest {
 
     @Container
@@ -42,6 +47,9 @@ class PostgresIntegrationTest {
 
     @Autowired
     private ApiKeyRepository apiKeyRepository;
+
+    @Autowired
+    private MockMvc mockMvc;
 
     @Test
     void flywayShouldCreateUsersTable() {
@@ -70,8 +78,6 @@ class PostgresIntegrationTest {
 
     @Test
     void shouldSaveAndRetrieveApiKey() {
-
-        // 1. Create a user because api_keys.user_id has a foreign key
         UUID userId = UUID.randomUUID();
 
         jdbcTemplate.update(
@@ -80,11 +86,9 @@ class PostgresIntegrationTest {
                 "test-" + userId + "@example.com",
                 "test-password-hash");
 
-        // 2. Generate an API key
         ApiKeyGenerator generator = new ApiKeyGenerator();
         GeneratedApiKey generated = generator.generateApiKey();
 
-        // 3. Create and save the entity
         ApiKey apiKey = new ApiKey(
                 userId,
                 "Integration Test Key",
@@ -92,11 +96,9 @@ class PostgresIntegrationTest {
 
         ApiKey savedApiKey = apiKeyRepository.saveAndFlush(apiKey);
 
-        // 4. Retrieve it using its prefix
         List<ApiKey> retrieved = apiKeyRepository
                 .findAllByKeyPrefix(generated.keyPrefix());
 
-        // 5. Verify the saved data
         assertEquals(1, retrieved.size());
         assertEquals(savedApiKey.getId(), retrieved.get(0).getId());
         assertEquals(userId, retrieved.get(0).getUserId());
@@ -106,8 +108,6 @@ class PostgresIntegrationTest {
 
     @Test
     void shouldRevokeApiKey() {
-
-        // 1. Create a user
         UUID userId = UUID.randomUUID();
 
         jdbcTemplate.update(
@@ -116,11 +116,9 @@ class PostgresIntegrationTest {
                 "revoke-" + userId + "@example.com",
                 "test-password-hash");
 
-        // 2. Generate an API key
         ApiKeyGenerator generator = new ApiKeyGenerator();
         GeneratedApiKey generated = generator.generateApiKey();
 
-        // 3. Save the API key
         ApiKey apiKey = new ApiKey(
                 userId,
                 "Revocation Test Key",
@@ -128,16 +126,77 @@ class PostgresIntegrationTest {
 
         ApiKey savedApiKey = apiKeyRepository.saveAndFlush(apiKey);
 
-        // 4. Revoke the key
         savedApiKey.revoke();
         apiKeyRepository.saveAndFlush(savedApiKey);
 
-        // 5. Retrieve it from PostgreSQL
         ApiKey revokedKey = apiKeyRepository
                 .findById(savedApiKey.getId())
                 .orElseThrow();
 
-        // 6. Verify revocation timestamp exists
         assertNotNull(revokedKey.getRevokedAt());
+    }
+
+    @Test
+    void healthEndpointShouldBePublic() throws Exception {
+        mockMvc.perform(get("/health"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void shouldRejectRequestWithoutApiKey() throws Exception {
+        mockMvc.perform(get("/api/test"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void shouldRejectInvalidApiKey() throws Exception {
+        mockMvc.perform(get("/api/test")
+                .header("Authorization", "Bearer invalid-api-key"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void shouldRejectRevokedApiKey() throws Exception {
+        GeneratedApiKey generated = createGeneratedApiKey();
+        ApiKey apiKey = saveApiKey(generated);
+
+        apiKey.revoke();
+        apiKeyRepository.saveAndFlush(apiKey);
+
+        mockMvc.perform(get("/api/test")
+                .header("Authorization", "Bearer " + generated.rawKey()))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void shouldAllowRequestWithValidApiKey() throws Exception {
+        GeneratedApiKey generated = createGeneratedApiKey();
+
+        saveApiKey(generated);
+
+        mockMvc.perform(get("/api/test")
+                .header("Authorization", "Bearer " + generated.rawKey()))
+                .andExpect(status().isNotFound());
+    }
+
+    private GeneratedApiKey createGeneratedApiKey() {
+        return new ApiKeyGenerator().generateApiKey();
+    }
+
+    private ApiKey saveApiKey(GeneratedApiKey generated) {
+        UUID userId = UUID.randomUUID();
+
+        jdbcTemplate.update(
+                "INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)",
+                userId,
+                "security-test-" + userId + "@example.com",
+                "test-password-hash");
+
+        ApiKey apiKey = new ApiKey(
+                userId,
+                "Security Integration Test Key",
+                generated);
+
+        return apiKeyRepository.saveAndFlush(apiKey);
     }
 }
