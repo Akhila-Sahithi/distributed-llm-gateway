@@ -53,7 +53,16 @@ class ApiKeyGeneratorTest {
 
         assertTrue(generated.rawKey().startsWith("llmgw_"));
         assertEquals(18, generated.keyPrefix().length());
-        assertEquals(43, generated.rawKey().split("_")[2].length());
+
+        // Verify the raw key starts with the complete prefix
+        assertTrue(generated.rawKey().startsWith(
+                generated.keyPrefix() + "_"));
+
+        // Extract the secret using the known prefix length
+        String secret = generated.rawKey().substring(
+                generated.keyPrefix().length() + 1);
+
+        assertEquals(43, secret.length());
     }
 
     @Test
