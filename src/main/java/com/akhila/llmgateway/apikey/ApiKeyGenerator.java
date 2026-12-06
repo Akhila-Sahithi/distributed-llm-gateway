@@ -6,7 +6,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
 import java.nio.charset.StandardCharsets;
+import org.springframework.stereotype.Component;
 
+@Component
 public class ApiKeyGenerator {
     private static final int SECRET_BYTES = 32;
     private final SecureRandom secureRandom = new SecureRandom();
