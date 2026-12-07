@@ -8,6 +8,8 @@ import com.akhila.llmgateway.apikey.GeneratedApiKey;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,6 +19,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.http.MediaType;
 
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -25,6 +29,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @Testcontainers
@@ -40,6 +45,7 @@ class PostgresIntegrationTest {
         registry.add("spring.datasource.url", postgres::getJdbcUrl);
         registry.add("spring.datasource.username", postgres::getUsername);
         registry.add("spring.datasource.password", postgres::getPassword);
+        registry.add("app.bootstrap.token", () -> "integration-bootstrap-token");
     }
 
     @Autowired
@@ -177,6 +183,66 @@ class PostgresIntegrationTest {
         mockMvc.perform(get("/api/test")
                 .header("Authorization", "Bearer " + generated.rawKey()))
                 .andExpect(status().isNotFound());
+    }
+
+
+    @Test
+    void shouldRejectBootstrapWithInvalidToken() throws Exception {
+        mockMvc.perform(post("/bootstrap")
+                .header("X-Bootstrap-Token", "wrong-token")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email":"first@example.com","keyName":"Initial key"}
+                        """))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void shouldBootstrapFirstUserAndIssueUsableApiKey() throws Exception {
+        jdbcTemplate.update("DELETE FROM api_keys");
+        jdbcTemplate.update("DELETE FROM users");
+
+        MvcResult result = mockMvc.perform(post("/bootstrap")
+                .header("X-Bootstrap-Token", "integration-bootstrap-token")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email":"first@example.com","keyName":"Initial key"}
+                        """))
+                .andExpect(status().isCreated())
+                .andReturn();
+
+        String responseBody = result.getResponse().getContentAsString();
+        Matcher matcher = Pattern.compile("\"apiKey\":\"([^\"]+)\"")
+                .matcher(responseBody);
+
+        org.junit.jupiter.api.Assertions.assertTrue(
+                matcher.find(), "Response should contain an API key");
+
+        String issuedApiKey = matcher.group(1);
+
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM users", Integer.class));
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM api_keys", Integer.class));
+
+        String storedHash = jdbcTemplate.queryForObject(
+                "SELECT key_hash FROM api_keys LIMIT 1", String.class);
+        org.junit.jupiter.api.Assertions.assertNotEquals(issuedApiKey, storedHash);
+
+        mockMvc.perform(get("/api/test")
+                .header("Authorization", "Bearer " + issuedApiKey))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(post("/bootstrap")
+                .header("X-Bootstrap-Token", "integration-bootstrap-token")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email":"second@example.com","keyName":"Second key"}
+                        """))
+                .andExpect(status().isConflict());
+
+        assertEquals(1, jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM users", Integer.class));
     }
 
     private GeneratedApiKey createGeneratedApiKey() {

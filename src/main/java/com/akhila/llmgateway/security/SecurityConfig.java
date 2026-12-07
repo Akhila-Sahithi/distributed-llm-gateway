@@ -34,7 +34,7 @@ public class SecurityConfig {
                         new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
 
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/health").permitAll()
+                        .requestMatchers("/health", "/bootstrap").permitAll()
                         .anyRequest().authenticated())
 
                 .addFilterBefore(
