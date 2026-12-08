@@ -149,6 +149,32 @@ class PostgresIntegrationTest {
     }
 
     @Test
+    void shouldIncludeRequestIdInUnauthorizedResponse() throws Exception {
+        MvcResult result = mockMvc.perform(get("/api/test"))
+                .andExpect(status().isUnauthorized())
+                .andReturn();
+
+        String requestId = result.getResponse().getHeader("X-Request-ID");
+
+        assertNotNull(requestId);
+        assertEquals(UUID.fromString(requestId).toString(), requestId);
+    }
+
+    @Test
+    void shouldPreserveRequestIdInUnauthorizedResponse() throws Exception {
+        String expectedRequestId = UUID.randomUUID().toString();
+
+        MvcResult result = mockMvc.perform(get("/api/test")
+                .header("X-Request-ID", expectedRequestId))
+                .andExpect(status().isUnauthorized())
+                .andReturn();
+
+        assertEquals(
+                expectedRequestId,
+                result.getResponse().getHeader("X-Request-ID"));
+    }
+
+    @Test
     void shouldRejectRequestWithoutApiKey() throws Exception {
         mockMvc.perform(get("/api/test"))
                 .andExpect(status().isUnauthorized());

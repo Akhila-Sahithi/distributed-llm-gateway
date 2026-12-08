@@ -1,6 +1,7 @@
 package com.akhila.llmgateway.security;
 
 import com.akhila.llmgateway.apikey.ApiKeyAuthenticator;
+import com.akhila.llmgateway.requestid.RequestIdFilter;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
@@ -19,6 +20,7 @@ public class SecurityConfig {
             ApiKeyAuthenticator apiKeyAuthenticator) throws Exception {
 
         ApiKeyAuthenticationFilter apiKeyFilter = new ApiKeyAuthenticationFilter(apiKeyAuthenticator);
+        RequestIdFilter requestIdFilter = new RequestIdFilter();
 
         http
                 .csrf(csrf -> csrf.disable())
@@ -39,7 +41,10 @@ public class SecurityConfig {
 
                 .addFilterBefore(
                         apiKeyFilter,
-                        UsernamePasswordAuthenticationFilter.class);
+                        UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(
+                        requestIdFilter,
+                        ApiKeyAuthenticationFilter.class);
 
         return http.build();
     }
