@@ -9,21 +9,33 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record OpenAiCompatibleProviderProperties(
         String baseUrl,
         String apiKey,
-        Duration timeout,
+        Duration connectTimeout,
+        Duration requestTimeout,
+        Duration streamIdleTimeout,
         Map<String, String> models) {
 
     public OpenAiCompatibleProviderProperties {
         Objects.requireNonNull(baseUrl, "baseUrl must not be null");
         Objects.requireNonNull(apiKey, "apiKey must not be null");
-        Objects.requireNonNull(timeout, "timeout must not be null");
+        Objects.requireNonNull(connectTimeout, "connectTimeout must not be null");
+        Objects.requireNonNull(requestTimeout, "requestTimeout must not be null");
         Objects.requireNonNull(models, "models must not be null");
+        Objects.requireNonNull(streamIdleTimeout, "streamIdleTimeout must not be null");
+
+        if (streamIdleTimeout.isZero() || streamIdleTimeout.isNegative()) {
+            throw new IllegalArgumentException("streamIdleTimeout must be positive");
+        }
 
         if (baseUrl.isBlank()) {
             throw new IllegalArgumentException("baseUrl must not be blank");
         }
 
-        if (timeout.isZero() || timeout.isNegative()) {
-            throw new IllegalArgumentException("timeout must be positive");
+        if (connectTimeout.isZero() || connectTimeout.isNegative()) {
+            throw new IllegalArgumentException("connectTimeout must be positive");
+        }
+
+        if (requestTimeout.isZero() || requestTimeout.isNegative()) {
+            throw new IllegalArgumentException("requestTimeout must be positive");
         }
 
         if (models.isEmpty()) {
