@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import tools.jackson.databind.ObjectMapper;
 
 class OpenAiCompatibleProviderTest {
@@ -42,10 +43,27 @@ class OpenAiCompatibleProviderTest {
         OpenAiCompatibleProviderProperties properties = new OpenAiCompatibleProviderProperties(
                 wireMockServer.baseUrl() + "/v1",
                 "test-api-key",
+                Duration.ofSeconds(3),
                 Duration.ofSeconds(5),
+                Duration.ofSeconds(30),
                 Map.of("gpt-4o-mini", "test-provider-model"));
 
         provider = new OpenAiCompatibleProvider(properties, new ObjectMapper());
+    }
+
+    private OpenAiCompatibleProvider createProvider(
+            Duration requestTimeout,
+            Duration streamIdleTimeout) {
+
+        OpenAiCompatibleProviderProperties properties = new OpenAiCompatibleProviderProperties(
+                wireMockServer.baseUrl() + "/v1",
+                "test-api-key",
+                Duration.ofSeconds(3),
+                requestTimeout,
+                streamIdleTimeout,
+                Map.of("gpt-4o-mini", "test-provider-model"));
+
+        return new OpenAiCompatibleProvider(properties, new ObjectMapper());
     }
 
     @AfterEach
@@ -194,5 +212,89 @@ class OpenAiCompatibleProviderTest {
         assertThrows(
                 NonRetryableProviderException.class,
                 () -> provider.complete(createRequest()));
+    }
+
+    @Test
+    void completeShouldClassifyRequestTimeoutAsRetryable() {
+        wireMockServer.stubFor(post(urlEqualTo(ENDPOINT))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withFixedDelay(1000)
+                        .withBody("""
+                                {
+                                  "model": "test-provider-model",
+                                  "choices": [
+                                    {
+                                      "message": {
+                                        "content": "Delayed response"
+                                      }
+                                    }
+                                  ]
+                                }
+                                """)));
+
+        OpenAiCompatibleProvider shortTimeoutProvider = createProvider(
+                Duration.ofMillis(250),
+                Duration.ofSeconds(2));
+
+        RetryableProviderException exception = assertThrows(
+                RetryableProviderException.class,
+                () -> shortTimeoutProvider.complete(createRequest()));
+
+        assertNotNull(exception.getCause());
+        assertInstanceOf(
+                java.net.http.HttpTimeoutException.class,
+                exception.getCause());
+    }
+
+    @Test
+    @Timeout(5)
+    void streamShouldFailWhenProviderBecomesIdle() {
+        wireMockServer.stubFor(post(urlEqualTo(ENDPOINT))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader("Content-Type", "text/event-stream")
+                        .withBody("""
+                                data: {"choices":[{"delta":{"content":"Hello"}}]}
+
+                                data: [DONE]
+
+                                """)
+                        .withChunkedDribbleDelay(2, 1500)));
+
+        OpenAiCompatibleProvider shortTimeoutProvider = createProvider(
+                Duration.ofSeconds(3),
+                Duration.ofMillis(300));
+
+        AtomicReference<RetryableProviderException> error = new AtomicReference<>();
+
+        AtomicReference<Boolean> completed = new AtomicReference<>(false);
+
+        shortTimeoutProvider.stream(createRequest(), new StreamHandler() {
+            @Override
+            public void onChunk(String chunk) {
+            }
+
+            @Override
+            public void onComplete(Optional<TokenUsage> usage) {
+                completed.set(true);
+            }
+
+            @Override
+            public void onError(
+                    com.akhila.llmgateway.provider.exception.ProviderException exception) {
+
+                if (exception instanceof RetryableProviderException retryable) {
+                    error.set(retryable);
+                }
+            }
+        });
+
+        assertNotNull(error.get(), "Expected a retryable streaming timeout");
+        assertInstanceOf(
+                java.net.SocketTimeoutException.class,
+                error.get().getCause());
+
+        assertFalse(completed.get(), "Stream must not complete after timing out");
     }
 }

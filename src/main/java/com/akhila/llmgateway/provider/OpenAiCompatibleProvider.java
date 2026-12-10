@@ -25,6 +25,13 @@ import java.util.Optional;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import java.io.FilterInputStream;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 @Component
 public class OpenAiCompatibleProvider implements LlmProvider {
@@ -44,7 +51,7 @@ public class OpenAiCompatibleProvider implements LlmProvider {
         this.objectMapper = Objects.requireNonNull(objectMapper);
 
         this.httpClient = HttpClient.newBuilder()
-                .connectTimeout(properties.timeout())
+                .connectTimeout(properties.connectTimeout())
                 .build();
     }
 
@@ -99,6 +106,13 @@ public class OpenAiCompatibleProvider implements LlmProvider {
                     null,
                     null,
                     exception);
+        } catch (HttpTimeoutException exception) {
+            throw new RetryableProviderException(
+                    "Provider request timed out",
+                    PROVIDER_NAME,
+                    null,
+                    null,
+                    exception);
         } catch (IOException exception) {
             throw new RetryableProviderException(
                     "Failed to communicate with provider",
@@ -143,7 +157,9 @@ public class OpenAiCompatibleProvider implements LlmProvider {
                 }
             }
 
-            try (InputStream body = response.body()) {
+            try (InputStream body = new IdleTimeoutInputStream(
+                    response.body(),
+                    properties.streamIdleTimeout())) {
                 readStream(body, model, handler);
             }
 
@@ -159,8 +175,13 @@ public class OpenAiCompatibleProvider implements LlmProvider {
                     null,
                     exception));
         } catch (IOException exception) {
+            String message = exception instanceof SocketTimeoutException
+                    || exception instanceof HttpTimeoutException
+                            ? "Provider stream timed out"
+                            : "Provider streaming connection failed";
+
             handler.onError(new RetryableProviderException(
-                    "Provider streaming connection failed",
+                    message,
                     PROVIDER_NAME,
                     null,
                     null,
@@ -211,7 +232,7 @@ public class OpenAiCompatibleProvider implements LlmProvider {
 
             HttpRequest.Builder builder = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint()))
-                    .timeout(properties.timeout())
+                    .timeout(properties.requestTimeout())
                     .header("Content-Type", "application/json")
                     .header("Accept", streaming
                             ? "text/event-stream"
@@ -315,6 +336,8 @@ public class OpenAiCompatibleProvider implements LlmProvider {
             }
         } catch (ProviderException exception) {
             throw exception;
+        } catch (IOException exception) {
+            throw exception;
         } catch (Exception exception) {
             throw new NonRetryableProviderException(
                     "Invalid provider streaming response",
@@ -382,6 +405,87 @@ public class OpenAiCompatibleProvider implements LlmProvider {
             return seconds >= 0 ? Duration.ofSeconds(seconds) : null;
         } catch (NumberFormatException exception) {
             return null;
+        }
+    }
+
+    private static final ScheduledExecutorService STREAM_TIMEOUT_EXECUTOR = Executors
+            .newSingleThreadScheduledExecutor(task -> {
+                Thread thread = new Thread(task, "provider-stream-timeout");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    private final class IdleTimeoutInputStream extends FilterInputStream {
+
+        private final Duration idleTimeout;
+        private volatile boolean timedOut;
+
+        private IdleTimeoutInputStream(InputStream input, Duration idleTimeout) {
+            super(input);
+            this.idleTimeout = idleTimeout;
+        }
+
+        @Override
+        public int read() throws IOException {
+            return readWithTimeout(super::read);
+        }
+
+        @Override
+        public int read(byte[] bytes, int offset, int length) throws IOException {
+            return readWithTimeout(() -> super.read(bytes, offset, length));
+        }
+
+        private int readWithTimeout(IoRead operation) throws IOException {
+            if (timedOut) {
+                throw createTimeoutException(null);
+            }
+
+            ScheduledFuture<?> timeoutTask = STREAM_TIMEOUT_EXECUTOR.schedule(
+                    () -> {
+                        timedOut = true;
+                        try {
+                            in.close();
+                        } catch (IOException ignored) {
+                            // The timeout is reported by the blocked read.
+                        }
+                    },
+                    idleTimeout.toNanos(),
+                    TimeUnit.NANOSECONDS);
+
+            try {
+                int result = operation.read();
+
+                if (timedOut) {
+                    throw createTimeoutException(null);
+                }
+
+                return result;
+
+            } catch (IOException exception) {
+                if (timedOut) {
+                    throw createTimeoutException(exception);
+                }
+                throw exception;
+
+            } finally {
+                timeoutTask.cancel(false);
+            }
+        }
+
+        private SocketTimeoutException createTimeoutException(Throwable cause) {
+            SocketTimeoutException exception = new SocketTimeoutException(
+                    "Provider stream idle timeout exceeded");
+
+            if (cause != null) {
+                exception.initCause(cause);
+            }
+
+            return exception;
+        }
+
+        @FunctionalInterface
+        private interface IoRead {
+            int read() throws IOException;
         }
     }
 
