@@ -5,7 +5,9 @@ import com.akhila.llmgateway.provider.exception.NonRetryableProviderException;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import org.springframework.stereotype.Component;
 
+@Component
 public class MockProvider implements LlmProvider {
 
     private static final String PROVIDER_NAME = "mock";
