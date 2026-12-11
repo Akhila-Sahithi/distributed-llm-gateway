@@ -70,7 +70,6 @@ The architecture prioritizes clear separation of responsibilities while avoiding
 | PostgreSQL             | Persistent data storage                           |
 | Flyway                 | Database schema versioning                        |
 | Redis                  | Caching and distributed rate limiting             |
-| Apache Kafka           | Asynchronous event processing                     |
 | Spring Security        | Authentication and authorization                  |
 | JUnit + Testcontainers | Automated integration testing                     |
 | Docker Compose         | Local infrastructure                              |
@@ -83,10 +82,28 @@ Beyond building REST APIs, this project explores practical distributed backend e
 - API design and secure authentication
 - Database design and transaction management
 - Distributed caching and rate limiting
-- Event-driven architecture and message processing
-- Retries, timeouts, idempotency, and failure handling
+- Provider reliability: retries, timeouts, idempotency, and failure handling
 - Integration testing with real infrastructure
 - Observability and production deployment
+
+## Provider Reliability
+
+The gateway supports bounded retries for synchronous provider requests.
+
+- Retries only transient provider failures (`RetryableProviderException`).
+- Does not retry non-retryable provider failures.
+- Uses configurable exponential backoff.
+- Respects the provider's optional `Retry-After` duration, capped by the configured maximum backoff.
+- The maximum attempt count includes the initial request.
+
+Default retry configuration:
+
+| Property | Default | Description |
+| --- | --- | --- |
+| `app.providers.retry.max-attempts` | `3` | Maximum total attempts, including the first request |
+| `app.providers.retry.initial-backoff` | `200ms` | Initial delay before retrying |
+| `app.providers.retry.backoff-multiplier` | `2.0` | Exponential backoff multiplier |
+| `app.providers.retry.max-backoff` | `2s` | Maximum retry delay |
 
 ## Getting Started
 
@@ -137,7 +154,7 @@ Run tests:
 
 ## Project Direction
 
-The long-term objective is to evolve the gateway into a scalable AI infrastructure platform with:
+Future directions beyond the current project milestone include:
 
 - Multiple LLM provider integrations and model routing
 - Usage tracking and token accounting

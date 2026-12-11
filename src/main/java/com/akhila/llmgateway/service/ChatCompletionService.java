@@ -7,6 +7,7 @@ import com.akhila.llmgateway.provider.ChatCompletionResponse;
 import com.akhila.llmgateway.provider.ChatMessage;
 import com.akhila.llmgateway.provider.LlmProvider;
 import com.akhila.llmgateway.provider.ProviderRegistry;
+import com.akhila.llmgateway.provider.ProviderRetryExecutor;
 import com.akhila.llmgateway.provider.TokenUsage;
 import java.time.Instant;
 import java.util.List;
@@ -18,9 +19,13 @@ import org.springframework.stereotype.Service;
 public class ChatCompletionService {
 
     private final ProviderRegistry providerRegistry;
+    private final ProviderRetryExecutor retryExecutor;
 
-    public ChatCompletionService(ProviderRegistry providerRegistry) {
+    public ChatCompletionService(
+            ProviderRegistry providerRegistry,
+            ProviderRetryExecutor retryExecutor) {
         this.providerRegistry = Objects.requireNonNull(providerRegistry);
+        this.retryExecutor = Objects.requireNonNull(retryExecutor);
     }
 
     public ChatCompletionApiResponse complete(ChatCompletionApiRequest request) {
@@ -46,7 +51,7 @@ public class ChatCompletionService {
                 request.maxTokens());
 
         ChatCompletionResponse providerResponse = Objects.requireNonNull(
-                provider.complete(providerRequest),
+                retryExecutor.complete(provider, providerRequest),
                 "Provider returned a null response");
 
         return new ChatCompletionApiResponse(

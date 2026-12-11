@@ -7,7 +7,9 @@ import static org.mockito.Mockito.*;
 import com.akhila.llmgateway.api.dto.request.ChatCompletionApiRequest;
 import com.akhila.llmgateway.api.dto.response.ChatCompletionApiResponse;
 import com.akhila.llmgateway.provider.*;
+import com.akhila.llmgateway.provider.config.ProviderRetryProperties;
 import com.akhila.llmgateway.provider.exception.NonRetryableProviderException;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,7 +25,17 @@ class ChatCompletionServiceTest {
     void setUp() {
         provider = mock(LlmProvider.class);
         registry = new ProviderRegistry(List.of(provider));
-        service = new ChatCompletionService(registry);
+        ProviderRetryProperties retryProperties = new ProviderRetryProperties(
+                1,
+                Duration.ZERO,
+                2.0,
+                Duration.ZERO);
+
+        ProviderRetryExecutor retryExecutor = new ProviderRetryExecutor(
+                retryProperties,
+                new ProviderRetrySleeper());
+
+        service = new ChatCompletionService(registry, retryExecutor);
 
         when(provider.resolveModel("test-model"))
                 .thenReturn("provider-test-model");
