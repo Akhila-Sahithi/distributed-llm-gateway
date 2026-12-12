@@ -26,6 +26,9 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.utility.DockerImageName;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -37,258 +40,267 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class PostgresIntegrationTest {
 
-    @Container
-    static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17");
+        @Container
+        static final PostgreSQLContainer postgres = new PostgreSQLContainer("postgres:17");
 
-    @DynamicPropertySource
-    static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", postgres::getJdbcUrl);
-        registry.add("spring.datasource.username", postgres::getUsername);
-        registry.add("spring.datasource.password", postgres::getPassword);
-        registry.add("app.bootstrap.token", () -> "integration-bootstrap-token");
-    }
+        @Container
+        static final GenericContainer<?> redis = new GenericContainer<>(DockerImageName.parse("redis:7.4-alpine"))
+                        .withExposedPorts(6379);
 
-    @Autowired
-    private JdbcTemplate jdbcTemplate;
+        @DynamicPropertySource
+        static void configureProperties(DynamicPropertyRegistry registry) {
+                registry.add("spring.datasource.url", postgres::getJdbcUrl);
+                registry.add("spring.datasource.username", postgres::getUsername);
+                registry.add("spring.datasource.password", postgres::getPassword);
 
-    @Autowired
-    private ApiKeyRepository apiKeyRepository;
+                registry.add("spring.data.redis.host", redis::getHost);
+                registry.add("spring.data.redis.port",
+                                () -> redis.getMappedPort(6379));
 
-    @Autowired
-    private MockMvc mockMvc;
+                registry.add("app.bootstrap.token",
+                                () -> "integration-bootstrap-token");
+        }
 
-    @Test
-    void flywayShouldCreateUsersTable() {
-        Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM information_schema.tables " +
-                        "WHERE table_name = 'users'",
-                Integer.class);
+        @Autowired
+        private JdbcTemplate jdbcTemplate;
 
-        assertEquals(1, count);
-    }
+        @Autowired
+        private ApiKeyRepository apiKeyRepository;
 
-    @Test
-    void flywayShouldCreateApiKeysTable() {
-        Integer count = jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM information_schema.tables " +
-                        "WHERE table_name = 'api_keys'",
-                Integer.class);
+        @Autowired
+        private MockMvc mockMvc;
 
-        assertEquals(1, count);
-    }
+        @Test
+        void flywayShouldCreateUsersTable() {
+                Integer count = jdbcTemplate.queryForObject(
+                                "SELECT COUNT(*) FROM information_schema.tables " +
+                                                "WHERE table_name = 'users'",
+                                Integer.class);
 
-    @Test
-    void contextLoads() {
-        // Verifies that the Spring Boot application starts successfully.
-    }
+                assertEquals(1, count);
+        }
 
-    @Test
-    void shouldSaveAndRetrieveApiKey() {
-        UUID userId = UUID.randomUUID();
+        @Test
+        void flywayShouldCreateApiKeysTable() {
+                Integer count = jdbcTemplate.queryForObject(
+                                "SELECT COUNT(*) FROM information_schema.tables " +
+                                                "WHERE table_name = 'api_keys'",
+                                Integer.class);
 
-        jdbcTemplate.update(
-                "INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)",
-                userId,
-                "test-" + userId + "@example.com",
-                "test-password-hash");
+                assertEquals(1, count);
+        }
 
-        ApiKeyGenerator generator = new ApiKeyGenerator();
-        GeneratedApiKey generated = generator.generateApiKey();
+        @Test
+        void contextLoads() {
+                // Verifies that the Spring Boot application starts successfully.
+        }
 
-        ApiKey apiKey = new ApiKey(
-                userId,
-                "Integration Test Key",
-                generated);
+        @Test
+        void shouldSaveAndRetrieveApiKey() {
+                UUID userId = UUID.randomUUID();
 
-        ApiKey savedApiKey = apiKeyRepository.saveAndFlush(apiKey);
+                jdbcTemplate.update(
+                                "INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)",
+                                userId,
+                                "test-" + userId + "@example.com",
+                                "test-password-hash");
 
-        List<ApiKey> retrieved = apiKeyRepository
-                .findAllByKeyPrefix(generated.keyPrefix());
+                ApiKeyGenerator generator = new ApiKeyGenerator();
+                GeneratedApiKey generated = generator.generateApiKey();
 
-        assertEquals(1, retrieved.size());
-        assertEquals(savedApiKey.getId(), retrieved.get(0).getId());
-        assertEquals(userId, retrieved.get(0).getUserId());
-        assertEquals(generated.keyPrefix(), retrieved.get(0).getKeyPrefix());
-        assertEquals(generated.keyHash(), retrieved.get(0).getKeyHash());
-    }
+                ApiKey apiKey = new ApiKey(
+                                userId,
+                                "Integration Test Key",
+                                generated);
 
-    @Test
-    void shouldRevokeApiKey() {
-        UUID userId = UUID.randomUUID();
+                ApiKey savedApiKey = apiKeyRepository.saveAndFlush(apiKey);
 
-        jdbcTemplate.update(
-                "INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)",
-                userId,
-                "revoke-" + userId + "@example.com",
-                "test-password-hash");
+                List<ApiKey> retrieved = apiKeyRepository
+                                .findAllByKeyPrefix(generated.keyPrefix());
 
-        ApiKeyGenerator generator = new ApiKeyGenerator();
-        GeneratedApiKey generated = generator.generateApiKey();
+                assertEquals(1, retrieved.size());
+                assertEquals(savedApiKey.getId(), retrieved.get(0).getId());
+                assertEquals(userId, retrieved.get(0).getUserId());
+                assertEquals(generated.keyPrefix(), retrieved.get(0).getKeyPrefix());
+                assertEquals(generated.keyHash(), retrieved.get(0).getKeyHash());
+        }
 
-        ApiKey apiKey = new ApiKey(
-                userId,
-                "Revocation Test Key",
-                generated);
+        @Test
+        void shouldRevokeApiKey() {
+                UUID userId = UUID.randomUUID();
 
-        ApiKey savedApiKey = apiKeyRepository.saveAndFlush(apiKey);
+                jdbcTemplate.update(
+                                "INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)",
+                                userId,
+                                "revoke-" + userId + "@example.com",
+                                "test-password-hash");
 
-        savedApiKey.revoke();
-        apiKeyRepository.saveAndFlush(savedApiKey);
+                ApiKeyGenerator generator = new ApiKeyGenerator();
+                GeneratedApiKey generated = generator.generateApiKey();
 
-        ApiKey revokedKey = apiKeyRepository
-                .findById(savedApiKey.getId())
-                .orElseThrow();
+                ApiKey apiKey = new ApiKey(
+                                userId,
+                                "Revocation Test Key",
+                                generated);
 
-        assertNotNull(revokedKey.getRevokedAt());
-    }
+                ApiKey savedApiKey = apiKeyRepository.saveAndFlush(apiKey);
 
-    @Test
-    void healthEndpointShouldBePublic() throws Exception {
-        mockMvc.perform(get("/health"))
-                .andExpect(status().isOk());
-    }
+                savedApiKey.revoke();
+                apiKeyRepository.saveAndFlush(savedApiKey);
 
-    @Test
-    void shouldIncludeRequestIdInUnauthorizedResponse() throws Exception {
-        MvcResult result = mockMvc.perform(get("/api/test"))
-                .andExpect(status().isUnauthorized())
-                .andReturn();
+                ApiKey revokedKey = apiKeyRepository
+                                .findById(savedApiKey.getId())
+                                .orElseThrow();
 
-        String requestId = result.getResponse().getHeader("X-Request-ID");
+                assertNotNull(revokedKey.getRevokedAt());
+        }
 
-        assertNotNull(requestId);
-        assertEquals(UUID.fromString(requestId).toString(), requestId);
-    }
+        @Test
+        void healthEndpointShouldBePublic() throws Exception {
+                mockMvc.perform(get("/health"))
+                                .andExpect(status().isOk());
+        }
 
-    @Test
-    void shouldPreserveRequestIdInUnauthorizedResponse() throws Exception {
-        String expectedRequestId = UUID.randomUUID().toString();
+        @Test
+        void shouldIncludeRequestIdInUnauthorizedResponse() throws Exception {
+                MvcResult result = mockMvc.perform(get("/api/test"))
+                                .andExpect(status().isUnauthorized())
+                                .andReturn();
 
-        MvcResult result = mockMvc.perform(get("/api/test")
-                .header("X-Request-ID", expectedRequestId))
-                .andExpect(status().isUnauthorized())
-                .andReturn();
+                String requestId = result.getResponse().getHeader("X-Request-ID");
 
-        assertEquals(
-                expectedRequestId,
-                result.getResponse().getHeader("X-Request-ID"));
-    }
+                assertNotNull(requestId);
+                assertEquals(UUID.fromString(requestId).toString(), requestId);
+        }
 
-    @Test
-    void shouldRejectRequestWithoutApiKey() throws Exception {
-        mockMvc.perform(get("/api/test"))
-                .andExpect(status().isUnauthorized());
-    }
+        @Test
+        void shouldPreserveRequestIdInUnauthorizedResponse() throws Exception {
+                String expectedRequestId = UUID.randomUUID().toString();
 
-    @Test
-    void shouldRejectInvalidApiKey() throws Exception {
-        mockMvc.perform(get("/api/test")
-                .header("Authorization", "Bearer invalid-api-key"))
-                .andExpect(status().isUnauthorized());
-    }
+                MvcResult result = mockMvc.perform(get("/api/test")
+                                .header("X-Request-ID", expectedRequestId))
+                                .andExpect(status().isUnauthorized())
+                                .andReturn();
 
-    @Test
-    void shouldRejectRevokedApiKey() throws Exception {
-        GeneratedApiKey generated = createGeneratedApiKey();
-        ApiKey apiKey = saveApiKey(generated);
+                assertEquals(
+                                expectedRequestId,
+                                result.getResponse().getHeader("X-Request-ID"));
+        }
 
-        apiKey.revoke();
-        apiKeyRepository.saveAndFlush(apiKey);
+        @Test
+        void shouldRejectRequestWithoutApiKey() throws Exception {
+                mockMvc.perform(get("/api/test"))
+                                .andExpect(status().isUnauthorized());
+        }
 
-        mockMvc.perform(get("/api/test")
-                .header("Authorization", "Bearer " + generated.rawKey()))
-                .andExpect(status().isUnauthorized());
-    }
+        @Test
+        void shouldRejectInvalidApiKey() throws Exception {
+                mockMvc.perform(get("/api/test")
+                                .header("Authorization", "Bearer invalid-api-key"))
+                                .andExpect(status().isUnauthorized());
+        }
 
-    @Test
-    void shouldAllowRequestWithValidApiKey() throws Exception {
-        GeneratedApiKey generated = createGeneratedApiKey();
+        @Test
+        void shouldRejectRevokedApiKey() throws Exception {
+                GeneratedApiKey generated = createGeneratedApiKey();
+                ApiKey apiKey = saveApiKey(generated);
 
-        saveApiKey(generated);
+                apiKey.revoke();
+                apiKeyRepository.saveAndFlush(apiKey);
 
-        mockMvc.perform(get("/api/test")
-                .header("Authorization", "Bearer " + generated.rawKey()))
-                .andExpect(status().isNotFound());
-    }
+                mockMvc.perform(get("/api/test")
+                                .header("Authorization", "Bearer " + generated.rawKey()))
+                                .andExpect(status().isUnauthorized());
+        }
 
+        @Test
+        void shouldAllowRequestWithValidApiKey() throws Exception {
+                GeneratedApiKey generated = createGeneratedApiKey();
 
-    @Test
-    void shouldRejectBootstrapWithInvalidToken() throws Exception {
-        mockMvc.perform(post("/bootstrap")
-                .header("X-Bootstrap-Token", "wrong-token")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {"email":"first@example.com","keyName":"Initial key"}
-                        """))
-                .andExpect(status().isUnauthorized());
-    }
+                saveApiKey(generated);
 
-    @Test
-    void shouldBootstrapFirstUserAndIssueUsableApiKey() throws Exception {
-        jdbcTemplate.update("DELETE FROM api_keys");
-        jdbcTemplate.update("DELETE FROM users");
+                mockMvc.perform(get("/api/test")
+                                .header("Authorization", "Bearer " + generated.rawKey()))
+                                .andExpect(status().isNotFound());
+        }
 
-        MvcResult result = mockMvc.perform(post("/bootstrap")
-                .header("X-Bootstrap-Token", "integration-bootstrap-token")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {"email":"first@example.com","keyName":"Initial key"}
-                        """))
-                .andExpect(status().isCreated())
-                .andReturn();
+        @Test
+        void shouldRejectBootstrapWithInvalidToken() throws Exception {
+                mockMvc.perform(post("/bootstrap")
+                                .header("X-Bootstrap-Token", "wrong-token")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                                {"email":"first@example.com","keyName":"Initial key"}
+                                                """))
+                                .andExpect(status().isUnauthorized());
+        }
 
-        String responseBody = result.getResponse().getContentAsString();
-        Matcher matcher = Pattern.compile("\"apiKey\":\"([^\"]+)\"")
-                .matcher(responseBody);
+        @Test
+        void shouldBootstrapFirstUserAndIssueUsableApiKey() throws Exception {
+                jdbcTemplate.update("DELETE FROM api_keys");
+                jdbcTemplate.update("DELETE FROM users");
 
-        org.junit.jupiter.api.Assertions.assertTrue(
-                matcher.find(), "Response should contain an API key");
+                MvcResult result = mockMvc.perform(post("/bootstrap")
+                                .header("X-Bootstrap-Token", "integration-bootstrap-token")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                                {"email":"first@example.com","keyName":"Initial key"}
+                                                """))
+                                .andExpect(status().isCreated())
+                                .andReturn();
 
-        String issuedApiKey = matcher.group(1);
+                String responseBody = result.getResponse().getContentAsString();
+                Matcher matcher = Pattern.compile("\"apiKey\":\"([^\"]+)\"")
+                                .matcher(responseBody);
 
-        assertEquals(1, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM users", Integer.class));
-        assertEquals(1, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM api_keys", Integer.class));
+                org.junit.jupiter.api.Assertions.assertTrue(
+                                matcher.find(), "Response should contain an API key");
 
-        String storedHash = jdbcTemplate.queryForObject(
-                "SELECT key_hash FROM api_keys LIMIT 1", String.class);
-        org.junit.jupiter.api.Assertions.assertNotEquals(issuedApiKey, storedHash);
+                String issuedApiKey = matcher.group(1);
 
-        mockMvc.perform(get("/api/test")
-                .header("Authorization", "Bearer " + issuedApiKey))
-                .andExpect(status().isNotFound());
+                assertEquals(1, jdbcTemplate.queryForObject(
+                                "SELECT COUNT(*) FROM users", Integer.class));
+                assertEquals(1, jdbcTemplate.queryForObject(
+                                "SELECT COUNT(*) FROM api_keys", Integer.class));
 
-        mockMvc.perform(post("/bootstrap")
-                .header("X-Bootstrap-Token", "integration-bootstrap-token")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {"email":"second@example.com","keyName":"Second key"}
-                        """))
-                .andExpect(status().isConflict());
+                String storedHash = jdbcTemplate.queryForObject(
+                                "SELECT key_hash FROM api_keys LIMIT 1", String.class);
+                org.junit.jupiter.api.Assertions.assertNotEquals(issuedApiKey, storedHash);
 
-        assertEquals(1, jdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM users", Integer.class));
-    }
+                mockMvc.perform(get("/api/test")
+                                .header("Authorization", "Bearer " + issuedApiKey))
+                                .andExpect(status().isNotFound());
 
-    private GeneratedApiKey createGeneratedApiKey() {
-        return new ApiKeyGenerator().generateApiKey();
-    }
+                mockMvc.perform(post("/bootstrap")
+                                .header("X-Bootstrap-Token", "integration-bootstrap-token")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                                {"email":"second@example.com","keyName":"Second key"}
+                                                """))
+                                .andExpect(status().isConflict());
 
-    private ApiKey saveApiKey(GeneratedApiKey generated) {
-        UUID userId = UUID.randomUUID();
+                assertEquals(1, jdbcTemplate.queryForObject(
+                                "SELECT COUNT(*) FROM users", Integer.class));
+        }
 
-        jdbcTemplate.update(
-                "INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)",
-                userId,
-                "security-test-" + userId + "@example.com",
-                "test-password-hash");
+        private GeneratedApiKey createGeneratedApiKey() {
+                return new ApiKeyGenerator().generateApiKey();
+        }
 
-        ApiKey apiKey = new ApiKey(
-                userId,
-                "Security Integration Test Key",
-                generated);
+        private ApiKey saveApiKey(GeneratedApiKey generated) {
+                UUID userId = UUID.randomUUID();
 
-        return apiKeyRepository.saveAndFlush(apiKey);
-    }
+                jdbcTemplate.update(
+                                "INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)",
+                                userId,
+                                "security-test-" + userId + "@example.com",
+                                "test-password-hash");
+
+                ApiKey apiKey = new ApiKey(
+                                userId,
+                                "Security Integration Test Key",
+                                generated);
+
+                return apiKeyRepository.saveAndFlush(apiKey);
+        }
 }

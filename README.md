@@ -98,12 +98,12 @@ The gateway supports bounded retries for synchronous provider requests.
 
 Default retry configuration:
 
-| Property | Default | Description |
-| --- | --- | --- |
-| `app.providers.retry.max-attempts` | `3` | Maximum total attempts, including the first request |
-| `app.providers.retry.initial-backoff` | `200ms` | Initial delay before retrying |
-| `app.providers.retry.backoff-multiplier` | `2.0` | Exponential backoff multiplier |
-| `app.providers.retry.max-backoff` | `2s` | Maximum retry delay |
+| Property                                 | Default | Description                                         |
+| ---------------------------------------- | ------- | --------------------------------------------------- |
+| `app.providers.retry.max-attempts`       | `3`     | Maximum total attempts, including the first request |
+| `app.providers.retry.initial-backoff`    | `200ms` | Initial delay before retrying                       |
+| `app.providers.retry.backoff-multiplier` | `2.0`   | Exponential backoff multiplier                      |
+| `app.providers.retry.max-backoff`        | `2s`    | Maximum retry delay                                 |
 
 ## Getting Started
 
@@ -128,6 +128,19 @@ cp .env.example .env
 docker compose up -d
 ```
 
+**Redis connection**
+
+Redis runs locally through Docker Compose and is used as shared infrastructure for distributed rate limiting.
+
+The default Spring Boot connection is `localhost:6379`.
+
+You can override these values using `REDIS_HOST` and `REDIS_PORT` environment variables.
+
+To verify Redis is running:
+
+````bash
+docker compose exec redis redis-cli ping
+
 4. Run the application:
 
 ```bash
@@ -138,7 +151,7 @@ set +a
 
 # Start Spring Boot
 ./gradlew bootRun
-```
+````
 
 5. Check application health:
 
