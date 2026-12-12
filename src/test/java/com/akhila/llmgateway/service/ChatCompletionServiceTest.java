@@ -1,3 +1,4 @@
+
 package com.akhila.llmgateway.service;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -9,6 +10,7 @@ import com.akhila.llmgateway.api.dto.response.ChatCompletionApiResponse;
 import com.akhila.llmgateway.provider.*;
 import com.akhila.llmgateway.provider.config.ProviderRetryProperties;
 import com.akhila.llmgateway.provider.exception.NonRetryableProviderException;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -17,151 +19,203 @@ import org.junit.jupiter.api.Test;
 
 class ChatCompletionServiceTest {
 
-    private LlmProvider provider;
-    private ProviderRegistry registry;
-    private ChatCompletionService service;
+        private LlmProvider provider;
+        private ProviderRegistry registry;
+        private ChatCompletionService service;
+        private SimpleMeterRegistry meterRegistry;
 
-    @BeforeEach
-    void setUp() {
-        provider = mock(LlmProvider.class);
-        registry = new ProviderRegistry(List.of(provider));
-        ProviderRetryProperties retryProperties = new ProviderRetryProperties(
-                1,
-                Duration.ZERO,
-                2.0,
-                Duration.ZERO);
+        @BeforeEach
+        void setUp() {
+                provider = mock(LlmProvider.class);
+                registry = new ProviderRegistry(List.of(provider));
+                meterRegistry = new SimpleMeterRegistry();
 
-        ProviderRetryExecutor retryExecutor = new ProviderRetryExecutor(
-                retryProperties,
-                new ProviderRetrySleeper());
+                ProviderRetryProperties retryProperties = new ProviderRetryProperties(
+                                1,
+                                Duration.ZERO,
+                                2.0,
+                                Duration.ZERO);
 
-        service = new ChatCompletionService(registry, retryExecutor);
+                ProviderRetryExecutor retryExecutor = new ProviderRetryExecutor(
+                                retryProperties,
+                                new ProviderRetrySleeper(),
+                                meterRegistry);
 
-        when(provider.resolveModel("test-model"))
-                .thenReturn("provider-test-model");
+                service = new ChatCompletionService(
+                                registry,
+                                retryExecutor,
+                                meterRegistry);
 
-        when(provider.resolveModel("unknown-model"))
-                .thenThrow(new IllegalArgumentException("Unsupported model"));
-    }
+                when(provider.resolveModel("test-model"))
+                                .thenReturn("provider-test-model");
 
-    @Test
-    void shouldCompleteRequestAndMapResponse() {
-        when(provider.complete(any(ChatCompletionRequest.class)))
-                .thenReturn(new ChatCompletionResponse(
-                        "Hello from the provider",
-                        "provider-test-model",
-                        Optional.empty()));
+                when(provider.resolveModel("unknown-model"))
+                                .thenThrow(new IllegalArgumentException("Unsupported model"));
 
-        ChatCompletionApiResponse response = service.complete(createRequest(false));
+                when(provider.getProviderName()).thenReturn("test-provider");
+        }
 
-        assertEquals("chat.completion", response.object());
-        assertEquals("test-model", response.model());
-        assertTrue(response.id().startsWith("chatcmpl-"));
-        assertEquals(1, response.choices().size());
-        assertEquals("assistant", response.choices().getFirst().message().role());
-        assertEquals(
-                "Hello from the provider",
-                response.choices().getFirst().message().content());
-        assertEquals("stop", response.choices().getFirst().finishReason());
-        assertNull(response.usage());
+        @Test
+        void shouldCompleteRequestAndMapResponse() {
+                when(provider.complete(any(ChatCompletionRequest.class)))
+                                .thenReturn(new ChatCompletionResponse(
+                                                "Hello from the provider",
+                                                "provider-test-model",
+                                                Optional.empty()));
 
-        verify(provider).complete(any(ChatCompletionRequest.class));
-    }
+                ChatCompletionApiResponse response = service.complete(createRequest(false));
 
-    @Test
-    void shouldMapTokenUsage() {
-        when(provider.complete(any(ChatCompletionRequest.class)))
-                .thenReturn(new ChatCompletionResponse(
-                        "Hello",
-                        "provider-test-model",
-                        Optional.of(new TokenUsage(10, 20, 30))));
+                assertEquals("chat.completion", response.object());
+                assertEquals("test-model", response.model());
+                assertTrue(response.id().startsWith("chatcmpl-"));
+                assertEquals(1, response.choices().size());
+                assertEquals("assistant", response.choices().getFirst().message().role());
+                assertEquals(
+                                "Hello from the provider",
+                                response.choices().getFirst().message().content());
+                assertEquals("stop", response.choices().getFirst().finishReason());
+                assertNull(response.usage());
 
-        ChatCompletionApiResponse response = service.complete(createRequest(false));
+                verify(provider).complete(any(ChatCompletionRequest.class));
 
-        assertNotNull(response.usage());
-        assertEquals(10, response.usage().promptTokens());
-        assertEquals(20, response.usage().completionTokens());
-        assertEquals(30, response.usage().totalTokens());
-    }
+                assertEquals(
+                                1.0,
+                                meterRegistry.counter(
+                                                "gateway.chat.requests",
+                                                "outcome", "success").count());
+        }
 
-    @Test
-    void shouldPassRequestParametersToProvider() {
-        when(provider.complete(any(ChatCompletionRequest.class)))
-                .thenReturn(new ChatCompletionResponse(
-                        "Hello",
-                        "provider-test-model",
-                        Optional.empty()));
+        @Test
+        void shouldMapTokenUsage() {
+                when(provider.complete(any(ChatCompletionRequest.class)))
+                                .thenReturn(new ChatCompletionResponse(
+                                                "Hello",
+                                                "provider-test-model",
+                                                Optional.of(new TokenUsage(10, 20, 30))));
 
-        service.complete(new ChatCompletionApiRequest(
-                "test-model",
-                List.of(new ChatCompletionApiRequest.Message(
-                        ChatCompletionApiRequest.Role.user,
-                        "Explain Java")),
-                0.7,
-                200,
-                false));
+                ChatCompletionApiResponse response = service.complete(createRequest(false));
 
-        var captor = org.mockito.ArgumentCaptor.forClass(
-                ChatCompletionRequest.class);
+                assertNotNull(response.usage());
+                assertEquals(10, response.usage().promptTokens());
+                assertEquals(20, response.usage().completionTokens());
+                assertEquals(30, response.usage().totalTokens());
+        }
 
-        verify(provider).complete(captor.capture());
+        @Test
+        void shouldPassRequestParametersToProvider() {
+                when(provider.complete(any(ChatCompletionRequest.class)))
+                                .thenReturn(new ChatCompletionResponse(
+                                                "Hello",
+                                                "provider-test-model",
+                                                Optional.empty()));
 
-        ChatCompletionRequest actual = captor.getValue();
+                service.complete(new ChatCompletionApiRequest(
+                                "test-model",
+                                List.of(new ChatCompletionApiRequest.Message(
+                                                ChatCompletionApiRequest.Role.user,
+                                                "Explain Java")),
+                                0.7,
+                                200,
+                                false));
 
-        assertEquals("test-model", actual.model());
-        assertEquals(ChatMessage.Role.USER, actual.messages().getFirst().role());
-        assertEquals("Explain Java", actual.messages().getFirst().content());
-        assertEquals(0.7, actual.temperature());
-        assertEquals(200, actual.maxTokens());
-    }
+                var captor = org.mockito.ArgumentCaptor.forClass(
+                                ChatCompletionRequest.class);
 
-    @Test
-    void shouldRejectStreamingRequest() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> service.complete(createRequest(true)));
+                verify(provider).complete(captor.capture());
 
-        verify(provider, never()).complete(any());
-    }
+                ChatCompletionRequest actual = captor.getValue();
 
-    @Test
-    void shouldRejectUnsupportedModel() {
-        assertThrows(
-                IllegalArgumentException.class,
-                () -> service.complete(new ChatCompletionApiRequest(
-                        "unknown-model",
-                        List.of(new ChatCompletionApiRequest.Message(
-                                ChatCompletionApiRequest.Role.user,
-                                "Hello")),
-                        null,
-                        null,
-                        false)));
+                assertEquals("test-model", actual.model());
+                assertEquals(ChatMessage.Role.USER, actual.messages().getFirst().role());
+                assertEquals("Explain Java", actual.messages().getFirst().content());
+                assertEquals(0.7, actual.temperature());
+                assertEquals(200, actual.maxTokens());
+        }
 
-        verify(provider, never()).complete(any());
-    }
+        @Test
+        void shouldRejectStreamingRequestAndRecordFailure() {
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> service.complete(createRequest(true)));
 
-    @Test
-    void shouldPropagateProviderException() {
-        when(provider.complete(any(ChatCompletionRequest.class)))
-                .thenThrow(new NonRetryableProviderException(
-                        "Provider failed",
-                        "mock",
-                        400,
-                        null));
+                verify(provider, never()).complete(any());
 
-        assertThrows(
-                NonRetryableProviderException.class,
-                () -> service.complete(createRequest(false)));
-    }
+                assertEquals(
+                                1.0,
+                                meterRegistry.counter(
+                                                "gateway.chat.requests",
+                                                "outcome", "failure").count());
+        }
 
-    private ChatCompletionApiRequest createRequest(boolean stream) {
-        return new ChatCompletionApiRequest(
-                "test-model",
-                List.of(new ChatCompletionApiRequest.Message(
-                        ChatCompletionApiRequest.Role.user,
-                        "Hello")),
-                0.5,
-                100,
-                stream);
-    }
+        @Test
+        void shouldRejectUnsupportedModelAndRecordFailure() {
+                assertThrows(
+                                IllegalArgumentException.class,
+                                () -> service.complete(new ChatCompletionApiRequest(
+                                                "unknown-model",
+                                                List.of(new ChatCompletionApiRequest.Message(
+                                                                ChatCompletionApiRequest.Role.user,
+                                                                "Hello")),
+                                                null,
+                                                null,
+                                                false)));
+
+                verify(provider, never()).complete(any());
+
+                assertEquals(
+                                1.0,
+                                meterRegistry.counter(
+                                                "gateway.chat.requests",
+                                                "outcome", "failure").count());
+        }
+
+        @Test
+        void shouldPropagateProviderExceptionAndRecordFailure() {
+                when(provider.complete(any(ChatCompletionRequest.class)))
+                                .thenThrow(new NonRetryableProviderException(
+                                                "Provider failed",
+                                                "mock",
+                                                400,
+                                                null));
+
+                assertThrows(
+                                NonRetryableProviderException.class,
+                                () -> service.complete(createRequest(false)));
+
+                assertEquals(
+                                1.0,
+                                meterRegistry.counter(
+                                                "gateway.chat.requests",
+                                                "outcome", "failure").count());
+        }
+
+        @Test
+        void shouldRecordRequestDuration() {
+                when(provider.complete(any(ChatCompletionRequest.class)))
+                                .thenReturn(new ChatCompletionResponse(
+                                                "Hello",
+                                                "provider-test-model",
+                                                Optional.empty()));
+
+                service.complete(createRequest(false));
+
+                assertEquals(
+                                1,
+                                meterRegistry.timer("gateway.chat.duration").count());
+
+                assertTrue(
+                                meterRegistry.timer("gateway.chat.duration")
+                                                .totalTime(java.util.concurrent.TimeUnit.NANOSECONDS) >= 0);
+        }
+
+        private ChatCompletionApiRequest createRequest(boolean stream) {
+                return new ChatCompletionApiRequest(
+                                "test-model",
+                                List.of(new ChatCompletionApiRequest.Message(
+                                                ChatCompletionApiRequest.Role.user,
+                                                "Hello")),
+                                0.5,
+                                100,
+                                stream);
+        }
 }
