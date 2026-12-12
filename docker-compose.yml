@@ -59,6 +59,18 @@ services:
     volumes:
       - kafka_data:/var/lib/kafka/data
 
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: llm-gateway-prometheus
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./secrets/prometheus-api-key:/etc/prometheus/secrets/api-key:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+
 volumes:
   postgres_data:
   redis_data:

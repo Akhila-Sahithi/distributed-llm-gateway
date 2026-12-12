@@ -36,6 +36,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import io.micrometer.core.instrument.MeterRegistry;
+import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 
 @Testcontainers
 @SpringBootTest
@@ -71,6 +74,38 @@ class PostgresIntegrationTest {
 
         @Autowired
         private MockMvc mockMvc;
+
+        @Autowired
+        private MeterRegistry meterRegistry;
+
+        @Test
+        void prometheusEndpointShouldRejectRequestWithoutApiKey() throws Exception {
+                mockMvc.perform(get("/prometheus"))
+                                .andExpect(status().isUnauthorized());
+        }
+
+        @Test
+        void prometheusEndpointShouldRejectInvalidApiKey() throws Exception {
+                mockMvc.perform(get("/prometheus")
+                                .header("Authorization", "Bearer invalid-api-key"))
+                                .andExpect(status().isUnauthorized());
+        }
+
+        @Test
+        void prometheusEndpointShouldExposeMetricsForValidApiKey() throws Exception {
+                GeneratedApiKey generated = createGeneratedApiKey();
+                saveApiKey(generated);
+
+                meterRegistry.counter(
+                                "gateway.chat.requests",
+                                "outcome", "success").increment();
+
+                mockMvc.perform(get("/prometheus")
+                                .header("Authorization", "Bearer " + generated.rawKey()))
+                                .andExpect(status().isOk())
+                                .andExpect(content().string(
+                                                containsString("gateway_chat_requests_total")));
+        }
 
         @Test
         void flywayShouldCreateUsersTable() {
