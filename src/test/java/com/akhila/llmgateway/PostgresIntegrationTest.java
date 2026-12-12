@@ -22,11 +22,12 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.http.MediaType;
 
-import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
+
+import org.testcontainers.containers.GenericContainer;
+import org.testcontainers.utility.DockerImageName;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -53,11 +54,11 @@ class PostgresIntegrationTest {
                 registry.add("spring.datasource.password", postgres::getPassword);
 
                 registry.add("spring.data.redis.host", redis::getHost);
-                registry.add(
-                                "spring.data.redis.port",
+                registry.add("spring.data.redis.port",
                                 () -> redis.getMappedPort(6379));
 
-                registry.add("app.bootstrap.token", () -> "integration-bootstrap-token");
+                registry.add("app.bootstrap.token",
+                                () -> "integration-bootstrap-token");
         }
 
         @Autowired
