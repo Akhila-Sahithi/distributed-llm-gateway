@@ -1,7 +1,12 @@
+
 package com.akhila.llmgateway.security;
 
 import com.akhila.llmgateway.apikey.ApiKeyAuthenticator;
+import com.akhila.llmgateway.ratelimit.RateLimitFilter;
+import com.akhila.llmgateway.ratelimit.RedisRateLimiter;
+import com.akhila.llmgateway.ratelimit.config.RateLimitProperties;
 import com.akhila.llmgateway.requestid.RequestIdFilter;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
@@ -14,38 +19,52 @@ import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 @Configuration
 public class SecurityConfig {
 
-    @Bean
-    public SecurityFilterChain securityFilterChain(
-            HttpSecurity http,
-            ApiKeyAuthenticator apiKeyAuthenticator) throws Exception {
+        @Bean
+        public SecurityFilterChain securityFilterChain(
+                        HttpSecurity http,
+                        ApiKeyAuthenticator apiKeyAuthenticator,
+                        RedisRateLimiter rateLimiter,
+                        RateLimitProperties rateLimitProperties,
+                        ObjectMapper objectMapper) throws Exception {
 
-        ApiKeyAuthenticationFilter apiKeyFilter = new ApiKeyAuthenticationFilter(apiKeyAuthenticator);
-        RequestIdFilter requestIdFilter = new RequestIdFilter();
+                ApiKeyAuthenticationFilter apiKeyFilter = new ApiKeyAuthenticationFilter(apiKeyAuthenticator);
 
-        http
-                .csrf(csrf -> csrf.disable())
+                RequestIdFilter requestIdFilter = new RequestIdFilter();
 
-                .formLogin(form -> form.disable())
+                RateLimitFilter rateLimitFilter = new RateLimitFilter(
+                                rateLimiter,
+                                rateLimitProperties,
+                                objectMapper);
 
-                .httpBasic(basic -> basic.disable())
+                http
+                                .csrf(csrf -> csrf.disable())
 
-                .sessionManagement(session -> session.sessionCreationPolicy(
-                        SessionCreationPolicy.STATELESS))
+                                .formLogin(form -> form.disable())
 
-                .exceptionHandling(exception -> exception.authenticationEntryPoint(
-                        new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
+                                .httpBasic(basic -> basic.disable())
 
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/health", "/bootstrap").permitAll()
-                        .anyRequest().authenticated())
+                                .sessionManagement(session -> session.sessionCreationPolicy(
+                                                SessionCreationPolicy.STATELESS))
 
-                .addFilterBefore(
-                        apiKeyFilter,
-                        UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(
-                        requestIdFilter,
-                        ApiKeyAuthenticationFilter.class);
+                                .exceptionHandling(exception -> exception.authenticationEntryPoint(
+                                                new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
 
-        return http.build();
-    }
+                                .authorizeHttpRequests(auth -> auth
+                                                .requestMatchers("/health", "/bootstrap").permitAll()
+                                                .anyRequest().authenticated())
+
+                                .addFilterBefore(
+                                                apiKeyFilter,
+                                                UsernamePasswordAuthenticationFilter.class)
+
+                                .addFilterBefore(
+                                                requestIdFilter,
+                                                ApiKeyAuthenticationFilter.class)
+
+                                .addFilterAfter(
+                                                rateLimitFilter,
+                                                ApiKeyAuthenticationFilter.class);
+
+                return http.build();
+        }
 }

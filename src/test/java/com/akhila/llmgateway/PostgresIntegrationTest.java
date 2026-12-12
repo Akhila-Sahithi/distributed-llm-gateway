@@ -34,6 +34,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 @Testcontainers
 @SpringBootTest
@@ -233,6 +235,72 @@ class PostgresIntegrationTest {
                                                 {"email":"first@example.com","keyName":"Initial key"}
                                                 """))
                                 .andExpect(status().isUnauthorized());
+        }
+
+        @Test
+        void shouldReturn429WhenApiKeyExceedsRateLimit() throws Exception {
+                GeneratedApiKey generated = createGeneratedApiKey();
+                saveApiKey(generated);
+
+                for (int i = 0; i < 10; i++) {
+                        mockMvc.perform(post("/v1/chat/completions")
+                                        .header("Authorization", "Bearer " + generated.rawKey())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content("{"))
+                                        .andExpect(status().isBadRequest());
+                }
+
+                mockMvc.perform(post("/v1/chat/completions")
+                                .header("Authorization", "Bearer " + generated.rawKey())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{"))
+                                .andExpect(status().isTooManyRequests())
+                                .andExpect(header().exists("Retry-After"))
+                                .andExpect(jsonPath("$.error").value("rate_limit_exceeded"));
+        }
+
+        @Test
+        void shouldMaintainIndependentRateLimitsForDifferentApiKeys()
+                        throws Exception {
+                GeneratedApiKey firstKey = createGeneratedApiKey();
+                GeneratedApiKey secondKey = createGeneratedApiKey();
+
+                saveApiKey(firstKey);
+                saveApiKey(secondKey);
+
+                for (int i = 0; i < 10; i++) {
+                        mockMvc.perform(post("/v1/chat/completions")
+                                        .header("Authorization", "Bearer " + firstKey.rawKey())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content("{"))
+                                        .andExpect(status().isBadRequest());
+                }
+
+                // First API key has exhausted its limit.
+                mockMvc.perform(post("/v1/chat/completions")
+                                .header("Authorization", "Bearer " + firstKey.rawKey())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{"))
+                                .andExpect(status().isTooManyRequests());
+
+                // Second API key has an independent counter.
+                mockMvc.perform(post("/v1/chat/completions")
+                                .header("Authorization", "Bearer " + secondKey.rawKey())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{"))
+                                .andExpect(status().isBadRequest());
+        }
+
+        @Test
+        void shouldNotRateLimitHealthEndpoint() throws Exception {
+                GeneratedApiKey generated = createGeneratedApiKey();
+                saveApiKey(generated);
+
+                for (int i = 0; i < 12; i++) {
+                        mockMvc.perform(get("/health")
+                                        .header("Authorization", "Bearer " + generated.rawKey()))
+                                        .andExpect(status().isOk());
+                }
         }
 
         @Test

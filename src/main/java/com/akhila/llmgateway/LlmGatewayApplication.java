@@ -5,11 +5,13 @@ import com.akhila.llmgateway.provider.config.ProviderRetryProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import com.akhila.llmgateway.ratelimit.config.RateLimitProperties;
 
 @SpringBootApplication
 @EnableConfigurationProperties({
 		OpenAiCompatibleProviderProperties.class,
-		ProviderRetryProperties.class
+		ProviderRetryProperties.class,
+		RateLimitProperties.class
 })
 public class LlmGatewayApplication {
 
