@@ -177,6 +177,35 @@ Future directions beyond the current project milestone include:
 - Kubernetes deployment and horizontal scaling
 - Distributed tracing and production observability
 
+## Application Metrics
+
+The gateway uses Spring Boot Actuator and Micrometer to record application-level metrics.
+
+### Available Metrics
+
+| Metric                   | Type    | Description                                              |
+| ------------------------ | ------- | -------------------------------------------------------- |
+| `gateway.chat.requests`  | Counter | Number of successful and failed chat-completion requests |
+| `gateway.chat.duration`  | Timer   | Time spent processing chat-completion requests           |
+| `gateway.provider.calls` | Counter | Final success or failure of provider operations          |
+
+### Metric Tags
+
+- `outcome`: `success` or `failure`
+- `provider`: Stable provider identifier, such as `mock` or `openai`
+
+Metrics deliberately exclude API keys, request IDs, prompts, and user content to avoid sensitive data exposure and unbounded metric cardinality.
+
+### Implementation Notes
+
+- Chat request metrics are recorded by `ChatCompletionService`.
+- Provider operation metrics are recorded by `ProviderRetryExecutor`.
+- Provider metrics count the final outcome after retries, rather than counting every individual retry attempt.
+- Metrics are recorded through Micrometer's `MeterRegistry`.
+- Tests use `SimpleMeterRegistry` to verify metric values without requiring an external monitoring service.
+
+Prometheus export and Grafana dashboards are planned as separate observability improvements.
+
 ## Why This Project?
 
 **AI applications need more than models — they need reliable infrastructure.**

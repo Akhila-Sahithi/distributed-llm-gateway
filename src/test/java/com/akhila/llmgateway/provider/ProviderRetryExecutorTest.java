@@ -1,3 +1,4 @@
+
 package com.akhila.llmgateway.provider;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -7,6 +8,7 @@ import static org.mockito.Mockito.*;
 import com.akhila.llmgateway.provider.config.ProviderRetryProperties;
 import com.akhila.llmgateway.provider.exception.NonRetryableProviderException;
 import com.akhila.llmgateway.provider.exception.RetryableProviderException;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -16,6 +18,7 @@ class ProviderRetryExecutorTest {
     private LlmProvider provider;
     private ProviderRetrySleeper sleeper;
     private ProviderRetryExecutor executor;
+    private SimpleMeterRegistry meterRegistry;
     private ChatCompletionRequest request;
     private ChatCompletionResponse response;
 
@@ -23,9 +26,12 @@ class ProviderRetryExecutorTest {
     void setUp() {
         provider = mock(LlmProvider.class);
         sleeper = mock(ProviderRetrySleeper.class);
+        meterRegistry = new SimpleMeterRegistry();
 
         request = mock(ChatCompletionRequest.class);
         response = mock(ChatCompletionResponse.class);
+
+        when(provider.getProviderName()).thenReturn("test-provider");
 
         executor = new ProviderRetryExecutor(
                 new ProviderRetryProperties(
@@ -33,7 +39,8 @@ class ProviderRetryExecutorTest {
                         Duration.ofMillis(200),
                         2.0,
                         Duration.ofSeconds(2)),
-                sleeper);
+                sleeper,
+                meterRegistry);
     }
 
     @Test
@@ -47,6 +54,9 @@ class ProviderRetryExecutorTest {
         assertSame(response, actual);
         verify(provider, times(2)).complete(request);
         verify(sleeper).sleep(Duration.ofMillis(200));
+
+        assertEquals(1.0, providerCounter("success").count());
+        assertEquals(0.0, providerCounter("failure").count());
     }
 
     @Test
@@ -63,6 +73,9 @@ class ProviderRetryExecutorTest {
 
         verify(provider, times(3)).complete(request);
         verify(sleeper, times(2)).sleep(any());
+
+        assertEquals(0.0, providerCounter("success").count());
+        assertEquals(1.0, providerCounter("failure").count());
     }
 
     @Test
@@ -83,6 +96,8 @@ class ProviderRetryExecutorTest {
 
         verify(provider, times(1)).complete(request);
         verifyNoInteractions(sleeper);
+
+        assertEquals(1.0, providerCounter("failure").count());
     }
 
     @Test
@@ -140,9 +155,18 @@ class ProviderRetryExecutorTest {
             assertEquals(1, failure.getSuppressed().length);
             verify(provider, times(1)).complete(request);
             verify(sleeper).sleep(Duration.ofMillis(200));
+
+            assertEquals(1.0, providerCounter("failure").count());
         } finally {
             Thread.interrupted();
         }
+    }
+
+    private io.micrometer.core.instrument.Counter providerCounter(String outcome) {
+        return meterRegistry.counter(
+                "gateway.provider.calls",
+                "provider", "test-provider",
+                "outcome", outcome);
     }
 
     private RetryableProviderException retryableException(Duration retryAfter) {
