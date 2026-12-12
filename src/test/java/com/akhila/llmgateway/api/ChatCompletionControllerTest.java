@@ -15,15 +15,14 @@ import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-
 import com.akhila.llmgateway.api.dto.response.ChatCompletionApiResponse;
 import com.akhila.llmgateway.provider.exception.RetryableProviderException;
 import com.akhila.llmgateway.provider.exception.NonRetryableProviderException;
+import com.akhila.llmgateway.ratelimit.RedisRateLimiter;
+import com.akhila.llmgateway.ratelimit.config.RateLimitProperties;
 import java.time.Duration;
-
 import java.util.Optional;
 import java.util.UUID;
-
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -33,198 +32,208 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import(SecurityConfig.class)
 class ChatCompletionControllerTest {
 
-    @Autowired
-    private MockMvc mockMvc;
+        @Autowired
+        private MockMvc mockMvc;
 
-    @MockitoBean
-    private ChatCompletionService chatCompletionService;
+        @MockitoBean
+        private ChatCompletionService chatCompletionService;
 
-    @MockitoBean
-    private ApiKeyAuthenticator apiKeyAuthenticator;
+        @MockitoBean
+        private ApiKeyAuthenticator apiKeyAuthenticator;
 
-    private String rawApiKey;
+        @MockitoBean
+        RedisRateLimiter rateLimiter;
 
-    @BeforeEach
-    void setUp() {
-        ApiKeyGenerator generator = new ApiKeyGenerator();
-        GeneratedApiKey generated = generator.generateApiKey();
-        rawApiKey = generated.rawKey();
+        @MockitoBean
+        RateLimitProperties rateLimitProperties;
 
-        ApiKey apiKey = new ApiKey(
-                UUID.randomUUID(),
-                "Controller Test Key",
-                generated);
+        private String rawApiKey;
 
-        when(apiKeyAuthenticator.authenticate(rawApiKey))
-                .thenReturn(Optional.of(apiKey));
-    }
+        @BeforeEach
+        void setUp() {
+                // Disable rate limiting for controller tests.
+                when(rateLimitProperties.enabled()).thenReturn(false);
 
-    @Test
-    void shouldRejectRequestWithoutApiKey() throws Exception {
-        mockMvc.perform(post("/v1/chat/completions")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {
-                          "model": "mock-model",
-                          "messages": [
-                            {"role": "user", "content": "Hello"}
-                          ]
-                        }
-                        """))
-                .andExpect(status().isUnauthorized());
+                // Generate an API key for authenticated requests.
+                ApiKeyGenerator generator = new ApiKeyGenerator();
+                GeneratedApiKey generated = generator.generateApiKey();
+                rawApiKey = generated.rawKey();
 
-        verifyNoInteractions(chatCompletionService);
-    }
+                ApiKey apiKey = new ApiKey(
+                                UUID.randomUUID(),
+                                "Controller Test Key",
+                                generated);
 
-    @Test
-    void shouldReturnChatCompletionForAuthenticatedRequest() throws Exception {
-        ChatCompletionApiResponse response = new ChatCompletionApiResponse(
-                "chatcmpl-test-123",
-                "chat.completion",
-                1730000000L,
-                "mock-model",
-                java.util.List.of(
-                        new ChatCompletionApiResponse.Choice(
-                                0,
-                                new ChatCompletionApiResponse.Message(
-                                        "assistant",
-                                        "Hello! How can I help you?"),
-                                "stop")),
-                new ChatCompletionApiResponse.Usage(10, 8, 18));
+                when(apiKeyAuthenticator.authenticate(rawApiKey))
+                                .thenReturn(Optional.of(apiKey));
+        }
 
-        when(chatCompletionService.complete(any()))
-                .thenReturn(response);
+        @Test
+        void shouldRejectRequestWithoutApiKey() throws Exception {
+                mockMvc.perform(post("/v1/chat/completions")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                                {
+                                                  "model": "mock-model",
+                                                  "messages": [
+                                                    {"role": "user", "content": "Hello"}
+                                                  ]
+                                                }
+                                                """))
+                                .andExpect(status().isUnauthorized());
 
-        mockMvc.perform(post("/v1/chat/completions")
-                .header("Authorization", "Bearer " + rawApiKey)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {
-                          "model": "mock-model",
-                          "messages": [
-                            {"role": "user", "content": "Hello"}
-                          ]
-                        }
-                        """))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value("chatcmpl-test-123"))
-                .andExpect(jsonPath("$.object").value("chat.completion"))
-                .andExpect(jsonPath("$.model").value("mock-model"))
-                .andExpect(jsonPath("$.choices[0].message.role").value("assistant"))
-                .andExpect(jsonPath("$.choices[0].message.content")
-                        .value("Hello! How can I help you?"))
-                .andExpect(jsonPath("$.choices[0].finish_reason").value("stop"))
-                .andExpect(jsonPath("$.usage.prompt_tokens").value(10))
-                .andExpect(jsonPath("$.usage.completion_tokens").value(8))
-                .andExpect(jsonPath("$.usage.total_tokens").value(18));
+                verifyNoInteractions(chatCompletionService);
+        }
 
-        verify(chatCompletionService).complete(any());
-    }
+        @Test
+        void shouldReturnChatCompletionForAuthenticatedRequest() throws Exception {
+                ChatCompletionApiResponse response = new ChatCompletionApiResponse(
+                                "chatcmpl-test-123",
+                                "chat.completion",
+                                1730000000L,
+                                "mock-model",
+                                java.util.List.of(
+                                                new ChatCompletionApiResponse.Choice(
+                                                                0,
+                                                                new ChatCompletionApiResponse.Message(
+                                                                                "assistant",
+                                                                                "Hello! How can I help you?"),
+                                                                "stop")),
+                                new ChatCompletionApiResponse.Usage(10, 8, 18));
 
-    @Test
-    void shouldRejectRequestWithBlankModel() throws Exception {
-        mockMvc.perform(post("/v1/chat/completions")
-                .header("Authorization", "Bearer " + rawApiKey)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {
-                          "model": "",
-                          "messages": [
-                            {"role": "user", "content": "Hello"}
-                          ]
-                        }
-                        """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value("invalid_request"));
+                when(chatCompletionService.complete(any()))
+                                .thenReturn(response);
 
-        verifyNoInteractions(chatCompletionService);
-    }
+                mockMvc.perform(post("/v1/chat/completions")
+                                .header("Authorization", "Bearer " + rawApiKey)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                                {
+                                                  "model": "mock-model",
+                                                  "messages": [
+                                                    {"role": "user", "content": "Hello"}
+                                                  ]
+                                                }
+                                                """))
+                                .andExpect(status().isOk())
+                                .andExpect(jsonPath("$.id").value("chatcmpl-test-123"))
+                                .andExpect(jsonPath("$.object").value("chat.completion"))
+                                .andExpect(jsonPath("$.model").value("mock-model"))
+                                .andExpect(jsonPath("$.choices[0].message.role").value("assistant"))
+                                .andExpect(jsonPath("$.choices[0].message.content")
+                                                .value("Hello! How can I help you?"))
+                                .andExpect(jsonPath("$.choices[0].finish_reason").value("stop"))
+                                .andExpect(jsonPath("$.usage.prompt_tokens").value(10))
+                                .andExpect(jsonPath("$.usage.completion_tokens").value(8))
+                                .andExpect(jsonPath("$.usage.total_tokens").value(18));
 
-    @Test
-    void shouldRejectRequestWithEmptyMessages() throws Exception {
-        mockMvc.perform(post("/v1/chat/completions")
-                .header("Authorization", "Bearer " + rawApiKey)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {
-                          "model": "mock-model",
-                          "messages": []
-                        }
-                        """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value("invalid_request"));
+                verify(chatCompletionService).complete(any());
+        }
 
-        verifyNoInteractions(chatCompletionService);
-    }
+        @Test
+        void shouldRejectRequestWithBlankModel() throws Exception {
+                mockMvc.perform(post("/v1/chat/completions")
+                                .header("Authorization", "Bearer " + rawApiKey)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                                {
+                                                  "model": "",
+                                                  "messages": [
+                                                    {"role": "user", "content": "Hello"}
+                                                  ]
+                                                }
+                                                """))
+                                .andExpect(status().isBadRequest())
+                                .andExpect(jsonPath("$.error").value("invalid_request"));
 
-    @Test
-    void shouldRejectMalformedJson() throws Exception {
-        mockMvc.perform(post("/v1/chat/completions")
-                .header("Authorization", "Bearer " + rawApiKey)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {
-                          "model": "mock-model",
-                          "messages": [
-                            {"role": "user", "content":
-                        """))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.error").value("invalid_request"));
+                verifyNoInteractions(chatCompletionService);
+        }
 
-        verifyNoInteractions(chatCompletionService);
-    }
+        @Test
+        void shouldRejectRequestWithEmptyMessages() throws Exception {
+                mockMvc.perform(post("/v1/chat/completions")
+                                .header("Authorization", "Bearer " + rawApiKey)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                                {
+                                                  "model": "mock-model",
+                                                  "messages": []
+                                                }
+                                                """))
+                                .andExpect(status().isBadRequest())
+                                .andExpect(jsonPath("$.error").value("invalid_request"));
 
-    @Test
-    void shouldReturn503WhenProviderFailureIsRetryable() throws Exception {
-        when(chatCompletionService.complete(any()))
-                .thenThrow(new RetryableProviderException(
-                        "Provider temporarily unavailable",
-                        "openai",
-                        503,
-                        Duration.ofSeconds(5),
-                        null));
+                verifyNoInteractions(chatCompletionService);
+        }
 
-        mockMvc.perform(post("/v1/chat/completions")
-                .header("Authorization", "Bearer " + rawApiKey)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {
-                          "model": "mock-model",
-                          "messages": [
-                            {"role": "user", "content": "Hello"}
-                          ]
-                        }
-                        """))
-                .andExpect(status().isServiceUnavailable())
-                .andExpect(jsonPath("$.error").value("provider_unavailable"));
+        @Test
+        void shouldRejectMalformedJson() throws Exception {
+                mockMvc.perform(post("/v1/chat/completions")
+                                .header("Authorization", "Bearer " + rawApiKey)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                                {
+                                                  "model": "mock-model",
+                                                  "messages": [
+                                                    {"role": "user", "content":
+                                                """))
+                                .andExpect(status().isBadRequest())
+                                .andExpect(jsonPath("$.error").value("invalid_request"));
 
-        verify(chatCompletionService).complete(any());
-    }
+                verifyNoInteractions(chatCompletionService);
+        }
 
-    @Test
-    void shouldReturn502WhenProviderFailureIsNonRetryable() throws Exception {
-        when(chatCompletionService.complete(any()))
-                .thenThrow(new NonRetryableProviderException(
-                        "Invalid provider request",
-                        "openai",
-                        400,
-                        null));
+        @Test
+        void shouldReturn503WhenProviderFailureIsRetryable() throws Exception {
+                when(chatCompletionService.complete(any()))
+                                .thenThrow(new RetryableProviderException(
+                                                "Provider temporarily unavailable",
+                                                "openai",
+                                                503,
+                                                Duration.ofSeconds(5),
+                                                null));
 
-        mockMvc.perform(post("/v1/chat/completions")
-                .header("Authorization", "Bearer " + rawApiKey)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {
-                          "model": "mock-model",
-                          "messages": [
-                            {"role": "user", "content": "Hello"}
-                          ]
-                        }
-                        """))
-                .andExpect(status().isBadGateway())
-                .andExpect(jsonPath("$.error").value("provider_error"));
+                mockMvc.perform(post("/v1/chat/completions")
+                                .header("Authorization", "Bearer " + rawApiKey)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                                {
+                                                  "model": "mock-model",
+                                                  "messages": [
+                                                    {"role": "user", "content": "Hello"}
+                                                  ]
+                                                }
+                                                """))
+                                .andExpect(status().isServiceUnavailable())
+                                .andExpect(jsonPath("$.error").value("provider_unavailable"));
 
-        verify(chatCompletionService).complete(any());
-    }
+                verify(chatCompletionService).complete(any());
+        }
+
+        @Test
+        void shouldReturn502WhenProviderFailureIsNonRetryable() throws Exception {
+                when(chatCompletionService.complete(any()))
+                                .thenThrow(new NonRetryableProviderException(
+                                                "Invalid provider request",
+                                                "openai",
+                                                400,
+                                                null));
+
+                mockMvc.perform(post("/v1/chat/completions")
+                                .header("Authorization", "Bearer " + rawApiKey)
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                                {
+                                                  "model": "mock-model",
+                                                  "messages": [
+                                                    {"role": "user", "content": "Hello"}
+                                                  ]
+                                                }
+                                                """))
+                                .andExpect(status().isBadGateway())
+                                .andExpect(jsonPath("$.error").value("provider_error"));
+
+                verify(chatCompletionService).complete(any());
+        }
 
 }
