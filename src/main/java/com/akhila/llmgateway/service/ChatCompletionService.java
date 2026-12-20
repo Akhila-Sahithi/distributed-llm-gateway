@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import com.akhila.llmgateway.provider.ProviderCircuitBreaker;
 
 @Service
 public class ChatCompletionService {
@@ -24,13 +25,17 @@ public class ChatCompletionService {
         private final ProviderRegistry providerRegistry;
         private final ProviderRetryExecutor retryExecutor;
         private final MeterRegistry meterRegistry;
+        private final ProviderCircuitBreaker circuitBreaker;
 
         public ChatCompletionService(
                         ProviderRegistry providerRegistry,
                         ProviderRetryExecutor retryExecutor,
+                        ProviderCircuitBreaker circuitBreaker,
                         MeterRegistry meterRegistry) {
+
                 this.providerRegistry = Objects.requireNonNull(providerRegistry);
                 this.retryExecutor = Objects.requireNonNull(retryExecutor);
+                this.circuitBreaker = Objects.requireNonNull(circuitBreaker);
                 this.meterRegistry = Objects.requireNonNull(meterRegistry);
         }
 
@@ -85,7 +90,9 @@ public class ChatCompletionService {
                                 request.maxTokens());
 
                 ChatCompletionResponse providerResponse = Objects.requireNonNull(
-                                retryExecutor.complete(provider, providerRequest),
+                                circuitBreaker.execute(
+                                                provider.getProviderName(),
+                                                () -> retryExecutor.complete(provider, providerRequest)),
                                 "Provider returned a null response");
 
                 return new ChatCompletionApiResponse(
