@@ -59,7 +59,7 @@ public class ProviderCircuitBreaker {
             throw exception;
 
         } catch (NonRetryableProviderException exception) {
-            circuit.recordSuccess(permit);
+            circuit.releaseWithoutOutcome(permit);
             throw exception;
 
         } catch (RuntimeException exception) {

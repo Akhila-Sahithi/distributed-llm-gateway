@@ -277,6 +277,75 @@ class ProviderCircuitBreakerTest {
         }
     }
 
+    @Test
+    void shouldNotResetConsecutiveFailuresForNonRetryableProviderFailure() {
+        // Two retryable failures.
+        for (int i = 0; i < 2; i++) {
+            assertThrows(
+                    RetryableProviderException.class,
+                    () -> breaker.execute("provider-a", () -> {
+                        throw retryableFailure();
+                    }));
+        }
+
+        // A non-retryable failure must not reset the failure count.
+        assertThrows(
+                NonRetryableProviderException.class,
+                () -> breaker.execute("provider-a", () -> {
+                    throw new NonRetryableProviderException(
+                            "Invalid request",
+                            "provider-a",
+                            400,
+                            null);
+                }));
+
+        // The third retryable failure must open the circuit.
+        assertThrows(
+                RetryableProviderException.class,
+                () -> breaker.execute("provider-a", () -> {
+                    throw retryableFailure();
+                }));
+
+        assertEquals(
+                ProviderCircuitBreaker.State.OPEN,
+                breaker.getState("provider-a"));
+    }
+
+    @Test
+    void shouldReleaseHalfOpenPermitForNonRetryableProviderFailure() {
+        failTimes(3);
+        clock.advance(Duration.ofSeconds(30));
+
+        // A non-retryable error must not count as a successful probe.
+        assertThrows(
+                NonRetryableProviderException.class,
+                () -> breaker.execute("provider-a", () -> {
+                    throw new NonRetryableProviderException(
+                            "Invalid request",
+                            "provider-a",
+                            400,
+                            null);
+                }));
+
+        assertEquals(
+                ProviderCircuitBreaker.State.HALF_OPEN,
+                breaker.getState("provider-a"));
+
+        // First successful probe.
+        breaker.execute("provider-a", () -> "first");
+
+        assertEquals(
+                ProviderCircuitBreaker.State.HALF_OPEN,
+                breaker.getState("provider-a"));
+
+        // Second successful probe should still be admitted.
+        breaker.execute("provider-a", () -> "second");
+
+        assertEquals(
+                ProviderCircuitBreaker.State.CLOSED,
+                breaker.getState("provider-a"));
+    }
+
     private void failTimes(int count) {
         for (int i = 0; i < count; i++) {
             assertThrows(
