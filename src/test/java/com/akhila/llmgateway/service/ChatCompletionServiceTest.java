@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.akhila.llmgateway.provider.config.ProviderCircuitBreakerProperties;
 
 class ChatCompletionServiceTest {
 
@@ -41,9 +42,15 @@ class ChatCompletionServiceTest {
                                 new ProviderRetrySleeper(),
                                 meterRegistry);
 
+                ProviderCircuitBreaker circuitBreaker = new ProviderCircuitBreaker(
+                                new ProviderCircuitBreakerProperties(
+                                                3,
+                                                Duration.ofSeconds(30),
+                                                2));
                 service = new ChatCompletionService(
                                 registry,
                                 retryExecutor,
+                                circuitBreaker,
                                 meterRegistry);
 
                 when(provider.resolveModel("test-model"))

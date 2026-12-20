@@ -6,12 +6,14 @@ import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import com.akhila.llmgateway.ratelimit.config.RateLimitProperties;
+import com.akhila.llmgateway.provider.config.ProviderCircuitBreakerProperties;
 
 @SpringBootApplication
 @EnableConfigurationProperties({
 		OpenAiCompatibleProviderProperties.class,
 		ProviderRetryProperties.class,
-		RateLimitProperties.class
+		RateLimitProperties.class,
+		ProviderCircuitBreakerProperties.class
 })
 public class LlmGatewayApplication {
 
