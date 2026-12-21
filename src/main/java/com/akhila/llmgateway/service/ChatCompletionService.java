@@ -7,9 +7,12 @@ import com.akhila.llmgateway.provider.ChatCompletionRequest;
 import com.akhila.llmgateway.provider.ChatCompletionResponse;
 import com.akhila.llmgateway.provider.ChatMessage;
 import com.akhila.llmgateway.provider.LlmProvider;
+import com.akhila.llmgateway.provider.ProviderCircuitBreaker;
 import com.akhila.llmgateway.provider.ProviderRegistry;
 import com.akhila.llmgateway.provider.ProviderRetryExecutor;
 import com.akhila.llmgateway.provider.TokenUsage;
+import com.akhila.llmgateway.provider.exception.ProviderCircuitBreakerOpenException;
+import com.akhila.llmgateway.provider.exception.RetryableProviderException;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Instant;
@@ -17,7 +20,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
-import com.akhila.llmgateway.provider.ProviderCircuitBreaker;
 
 @Service
 public class ChatCompletionService {
@@ -71,11 +73,8 @@ public class ChatCompletionService {
                 Objects.requireNonNull(request, "request must not be null");
 
                 if (Boolean.TRUE.equals(request.stream())) {
-                        throw new IllegalArgumentException(
-                                        "Streaming is not supported yet");
+                        throw new IllegalArgumentException("Streaming is not supported yet");
                 }
-
-                LlmProvider provider = providerRegistry.getProvider(request.model());
 
                 List<ChatMessage> messages = request.messages().stream()
                                 .map(message -> new ChatMessage(
@@ -89,11 +88,32 @@ public class ChatCompletionService {
                                 request.temperature(),
                                 request.maxTokens());
 
-                ChatCompletionResponse providerResponse = Objects.requireNonNull(
-                                circuitBreaker.execute(
-                                                provider.getProviderName(),
-                                                () -> retryExecutor.complete(provider, providerRequest)),
-                                "Provider returned a null response");
+                List<LlmProvider> providers = providerRegistry.getProviders(request.model());
+
+                RuntimeException lastFailure = null;
+
+                for (LlmProvider provider : providers) {
+                        try {
+                                ChatCompletionResponse providerResponse = Objects.requireNonNull(
+                                                circuitBreaker.execute(
+                                                                provider.getProviderName(),
+                                                                () -> retryExecutor.complete(provider,
+                                                                                providerRequest)),
+                                                "Provider returned a null response");
+
+                                return mapResponse(request, providerResponse);
+
+                        } catch (RetryableProviderException | ProviderCircuitBreakerOpenException exception) {
+                                lastFailure = exception;
+                        }
+                }
+
+                throw Objects.requireNonNull(lastFailure, "No provider produced a response");
+        }
+
+        private ChatCompletionApiResponse mapResponse(
+                        ChatCompletionApiRequest request,
+                        ChatCompletionResponse providerResponse) {
 
                 return new ChatCompletionApiResponse(
                                 "chatcmpl-" + UUID.randomUUID(),

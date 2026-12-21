@@ -5,8 +5,10 @@ import com.akhila.llmgateway.provider.exception.NonRetryableProviderException;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
+@Order(2)
 @Component
 public class MockProvider implements LlmProvider {
 
