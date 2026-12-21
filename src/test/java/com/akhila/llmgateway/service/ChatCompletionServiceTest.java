@@ -4,7 +4,7 @@ package com.akhila.llmgateway.service;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
-
+import com.akhila.llmgateway.provider.exception.RetryableProviderException;
 import com.akhila.llmgateway.api.dto.request.ChatCompletionApiRequest;
 import com.akhila.llmgateway.api.dto.response.ChatCompletionApiResponse;
 import com.akhila.llmgateway.provider.*;
@@ -213,6 +213,134 @@ class ChatCompletionServiceTest {
                 assertTrue(
                                 meterRegistry.timer("gateway.chat.duration")
                                                 .totalTime(java.util.concurrent.TimeUnit.NANOSECONDS) >= 0);
+        }
+
+        @Test
+        void shouldPropagateLastRetryableFailureWhenAllProvidersFail() {
+                LlmProvider fallbackProvider = mock(LlmProvider.class);
+
+                when(fallbackProvider.resolveModel("test-model"))
+                                .thenReturn("fallback-test-model");
+                when(fallbackProvider.getProviderName())
+                                .thenReturn("fallback-provider");
+
+                ProviderRegistry multiProviderRegistry = new ProviderRegistry(List.of(provider, fallbackProvider));
+
+                ChatCompletionService failoverService = new ChatCompletionService(
+                                multiProviderRegistry,
+                                new ProviderRetryExecutor(
+                                                new ProviderRetryProperties(1, Duration.ZERO, 2.0, Duration.ZERO),
+                                                new ProviderRetrySleeper(),
+                                                meterRegistry),
+                                new ProviderCircuitBreaker(
+                                                new ProviderCircuitBreakerProperties(3, Duration.ofSeconds(30), 2)),
+                                meterRegistry);
+
+                RetryableProviderException primaryFailure = new RetryableProviderException(
+                                "Primary unavailable", "test-provider", 503, Duration.ZERO, null);
+
+                RetryableProviderException fallbackFailure = new RetryableProviderException(
+                                "Fallback unavailable", "fallback-provider", 503, Duration.ZERO, null);
+
+                when(provider.complete(any(ChatCompletionRequest.class)))
+                                .thenThrow(primaryFailure);
+
+                when(fallbackProvider.complete(any(ChatCompletionRequest.class)))
+                                .thenThrow(fallbackFailure);
+
+                RuntimeException thrown = assertThrows(
+                                RuntimeException.class,
+                                () -> failoverService.complete(createRequest(false)));
+
+                assertSame(fallbackFailure, thrown);
+
+                verify(provider).complete(any(ChatCompletionRequest.class));
+                verify(fallbackProvider).complete(any(ChatCompletionRequest.class));
+        }
+
+        @Test
+        void shouldNotFailoverWhenPrimaryFailsNonRetryably() {
+                LlmProvider fallbackProvider = mock(LlmProvider.class);
+
+                when(fallbackProvider.resolveModel("test-model"))
+                                .thenReturn("fallback-test-model");
+                when(fallbackProvider.getProviderName())
+                                .thenReturn("fallback-provider");
+
+                ProviderRegistry multiProviderRegistry = new ProviderRegistry(List.of(provider, fallbackProvider));
+
+                ChatCompletionService failoverService = new ChatCompletionService(
+                                multiProviderRegistry,
+                                new ProviderRetryExecutor(
+                                                new ProviderRetryProperties(1, Duration.ZERO, 2.0, Duration.ZERO),
+                                                new ProviderRetrySleeper(),
+                                                meterRegistry),
+                                new ProviderCircuitBreaker(
+                                                new ProviderCircuitBreakerProperties(3, Duration.ofSeconds(30), 2)),
+                                meterRegistry);
+
+                when(provider.complete(any(ChatCompletionRequest.class)))
+                                .thenThrow(new NonRetryableProviderException(
+                                                "Invalid request", "test-provider", 400, null));
+
+                assertThrows(
+                                NonRetryableProviderException.class,
+                                () -> failoverService.complete(createRequest(false)));
+
+                verify(provider).complete(any(ChatCompletionRequest.class));
+                verify(fallbackProvider, never()).complete(any(ChatCompletionRequest.class));
+        }
+
+        @Test
+        void shouldFailoverWhenPrimaryCircuitBreakerIsOpen() {
+                LlmProvider fallbackProvider = mock(LlmProvider.class);
+
+                when(fallbackProvider.resolveModel("test-model"))
+                                .thenReturn("fallback-test-model");
+                when(fallbackProvider.getProviderName())
+                                .thenReturn("fallback-provider");
+
+                ProviderRegistry multiProviderRegistry = new ProviderRegistry(List.of(provider, fallbackProvider));
+
+                ProviderCircuitBreaker circuitBreaker = new ProviderCircuitBreaker(
+                                new ProviderCircuitBreakerProperties(3, Duration.ofSeconds(30), 2));
+
+                // Simulate three consecutive retryable failures to open the primary circuit.
+                for (int i = 0; i < 3; i++) {
+                        assertThrows(
+                                        RetryableProviderException.class,
+                                        () -> circuitBreaker.execute(
+                                                        "test-provider",
+                                                        () -> {
+                                                                throw new RetryableProviderException(
+                                                                                "Primary unavailable",
+                                                                                "test-provider",
+                                                                                503,
+                                                                                Duration.ZERO,
+                                                                                null);
+                                                        }));
+                }
+
+                ChatCompletionService failoverService = new ChatCompletionService(
+                                multiProviderRegistry,
+                                new ProviderRetryExecutor(
+                                                new ProviderRetryProperties(1, Duration.ZERO, 2.0, Duration.ZERO),
+                                                new ProviderRetrySleeper(),
+                                                meterRegistry),
+                                circuitBreaker,
+                                meterRegistry);
+
+                when(fallbackProvider.complete(any(ChatCompletionRequest.class)))
+                                .thenReturn(new ChatCompletionResponse(
+                                                "Fallback response", "fallback-test-model", Optional.empty()));
+
+                ChatCompletionApiResponse response = failoverService.complete(createRequest(false));
+
+                assertEquals("Fallback response", response.choices().getFirst().message().content());
+
+                // The open circuit prevents another call to the primary provider.
+                verify(provider, never()).complete(any(ChatCompletionRequest.class));
+                verify(fallbackProvider).complete(any(ChatCompletionRequest.class));
         }
 
         private ChatCompletionApiRequest createRequest(boolean stream) {
